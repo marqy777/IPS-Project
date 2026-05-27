@@ -170,8 +170,7 @@ let rec compileExp  (e      : TypedExp)
       [ LI (place, n) ] (* assembler will generate appropriate
                            instruction sequence for any value n *)
   | Constant (BoolVal p, _) ->
-      (* TODO project task 1: represent `true`/`false` values as `1`/`0` *)
-      failwith "Unimplemented code generation for boolean constants"
+      [ LI (place, if p then 1 else 0) ]
   | Constant (CharVal c, pos) ->
       [ LI (place, int c) ]
 
@@ -245,17 +244,34 @@ let rec compileExp  (e      : TypedExp)
      version, but remember to come back and clean it up later.
      `Not` and `Negate` are simpler; you can use `XORI` for `Not`
   *)
-  | Times (_, _, _) ->
-      failwith "Unimplemented code generation of multiplication"
+  | Times (e1, e2, pos) ->
+      let t1 = newReg "times_L"
+      let t2 = newReg "times_R"
+      compileExp e1 vtable t1 @
+      compileExp e2 vtable t2 @
+      [ MUL (place, t1, t2) ]
 
-  | Divide (_, _, _) ->
-      failwith "Unimplemented code generation of division"
+  | Divide (e1, e2, (line, _)) ->
+      let t1 = newReg "div_L"
+      let t2 = newReg "div_R"
+      let ok_lab = newLab "div_ok"
+      compileExp e1 vtable t1 @
+      compileExp e2 vtable t2 @
+      [ BNE (t2, Rzero, ok_lab)
+      ; LI (Ra0, line)
+      ; LA (Ra1, "m.DivZero")
+      ; J "p.RuntimeError"
+      ; LABEL ok_lab
+      ; DIV (place, t1, t2)
+      ]
 
-  | Not (_, _) ->
-      failwith "Unimplemented code generation of not"
+  | Not (e, pos) ->
+      let t = newReg "not"
+      compileExp e vtable t @ [ XORI (place, t, 1) ]
 
-  | Negate (_, _) ->
-      failwith "Unimplemented code generation of negate"
+  | Negate (e, pos) ->
+      let t = newReg "neg"
+      compileExp e vtable t @ [ SUB (place, Rzero, t) ]
 
   | Let (dec, e1, pos) ->
       let (code1, vtable1) = compileDec dec vtable
@@ -346,11 +362,37 @@ let rec compileExp  (e      : TypedExp)
         in `e1 || e2` if the execution of `e1` will evaluate to `true` then
         the code of `e2` must not be executed. Similarly for `And` (&&).
   *)
-  | And (_, _, _) ->
-      failwith "Unimplemented code generation of &&"
+  | And (e1, e2, pos) ->
+      let false_lab = newLab "and_false"
+      let end_lab = newLab "and_end"
+      let t1 = newReg "and_L"
+      let t2 = newReg "and_R"
+      compileExp e1 vtable t1 @
+      [ BEQ (t1, Rzero, false_lab) ] @
+      compileExp e2 vtable t2 @
+      [ BEQ (t2, Rzero, false_lab)
+      ; LI (place, 1)
+      ; J end_lab
+      ; LABEL false_lab
+      ; LI (place, 0)
+      ; LABEL end_lab
+      ]
 
-  | Or (_, _, _) ->
-      failwith "Unimplemented code generation of ||"
+  | Or (e1, e2, pos) ->
+      let true_lab = newLab "or_true"
+      let end_lab = newLab "or_end"
+      let t1 = newReg "or_L"
+      let t2 = newReg "or_R"
+      compileExp e1 vtable t1 @
+      [ BNE (t1, Rzero, true_lab) ] @
+      compileExp e2 vtable t2 @
+      [ BNE (t2, Rzero, true_lab)
+      ; LI (place, 0)
+      ; J end_lab
+      ; LABEL true_lab
+      ; LI (place, 1)
+      ; LABEL end_lab
+      ]
 
   (* Indexing:
      1. generate code to compute the index
